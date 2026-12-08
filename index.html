@@ -234,6 +234,10 @@ nav.tabs .add span.plus svg{width:26px;height:26px}
 .addrow{display:flex;gap:8px}
 .addrow .input{flex:1}
 .hint{font-size:12px;color:var(--muted);margin:0}
+body.locked #app,body.locked #tabs,body.locked #sheetRoot,body.locked #pickerRoot,body.locked #toast{visibility:hidden}
+.lock{position:fixed;inset:0;z-index:40;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:24px;overflow-y:auto}
+.lock .setup{margin:0;width:100%;max-width:320px;align-items:center;text-align:center}
+.lock .input{text-align:center;letter-spacing:.3em;font-size:22px}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;z-index:30;max-width:90%}
 @media (prefers-reduced-motion: no-preference){.sheet{animation:up .22s ease-out}@keyframes up{from{transform:translateY(24px);opacity:.6}to{transform:none;opacity:1}}}
 </style>
@@ -247,6 +251,7 @@ nav.tabs .add span.plus svg{width:26px;height:26px}
 <div id="sheetRoot"></div>
 <div id="pickerRoot"></div>
 <div class="toast" id="toast" hidden></div>
+<div id="lockRoot"></div>
 
 <script>
 (function(){
@@ -320,6 +325,7 @@ const I={
   card:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 10h18M7 15h4"/></svg>',
   bank:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 10l9-6 9 6M5 10v8M10 10v8M14 10v8M19 10v8M3 20h18"/></svg>',
   check:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>',
+  lock:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
   close:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>'
 };
 
@@ -414,6 +420,57 @@ async function boot(){
 // 폰에서 다른 앱 갔다가 돌아오면(1분 이상) PC에서 고친 내용까지 다시 불러와요
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.db&&Date.now()-lastLoad>60000)reload().then(autoRecord);});
 
+/* ---------- 이 기기 잠금 (PIN) ----------
+   노트북처럼 다른 사람도 쓰는 기기에서만 켜요. PIN은 이 기기에 해시로만 저장돼요.
+   화면을 가리는 잠금이라 개발자 도구로 들여다보는 것까지 막지는 못해요. */
+const LOCK_KEY='gagyebu-lock';
+let LOCK=null;try{LOCK=JSON.parse(localStorage.getItem(LOCK_KEY)||'null');}catch(e){LOCK=null;}
+const L={on:false,err:'',busy:false,fails:0,until:0,arm:false};
+const HIDE_GRACE=30000; // 다른 창에 30초 넘게 있다가 돌아오면 잠가요
+let lastAct=Date.now(),hiddenAt=0;
+async function pinHash(pin,salt){
+  const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(salt+':'+pin));
+  return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
+}
+function saveLock(){try{if(LOCK)localStorage.setItem(LOCK_KEY,JSON.stringify(LOCK));else localStorage.removeItem(LOCK_KEY);}catch(e){}}
+function lockNow(){
+  if(!LOCK||!CONF||L.on)return;
+  L.on=true;L.err='';L.arm=false;
+  if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
+  renderLock();
+}
+function renderLock(){
+  document.body.classList.toggle('locked',L.on);
+  const root=$('#lockRoot');
+  if(!L.on){root.innerHTML='';return;}
+  root.innerHTML=`<div class="lock" role="dialog" aria-modal="true" aria-label="잠금"><div class="setup">
+    <img src="icons/icon-192.png" alt="" width="64" height="64" style="border-radius:16px">
+    <h1>잠겨 있어요</h1>
+    <p class="hint">이 기기에서 정한 PIN을 넣어 주세요.</p>
+    ${L.err?`<div class="banner err" role="alert" style="width:100%">${esc(L.err)}</div>`:''}
+    <input class="input" id="lk-pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12" aria-label="PIN">
+    <button class="btn primary block" data-act="unlock" style="width:100%">열기</button>
+    <button class="btn danger block ${L.arm?'armed':''}" data-act="forgotPin" style="width:100%">${L.arm?'한 번 더 누르면 이 기기 연결을 끊어요':'PIN을 잊었어요'}</button>
+    ${L.arm?'<p class="hint">연결을 끊은 뒤 서버 주소와 비밀번호를 다시 넣으면 들어올 수 있어요. 구글 시트의 기록은 그대로예요.</p>':''}
+  </div></div>`;
+  setTimeout(()=>{const i=$('#lk-pin');if(i)i.focus();},30);
+}
+['pointerdown','keydown','wheel','touchstart'].forEach(t=>document.addEventListener(t,()=>{lastAct=Date.now();},{passive:true,capture:true}));
+function idleCheck(){if(LOCK&&!L.on&&Date.now()-lastAct>(LOCK.min||5)*60000)lockNow();}
+setInterval(idleCheck,15000);
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){hiddenAt=Date.now();return;}
+  if(hiddenAt&&Date.now()-hiddenAt>HIDE_GRACE)lockNow();else idleCheck();
+  hiddenAt=0;
+});
+// 이 기기에서 연결을 끊어요(서버 주소·비밀번호·저장해 둔 기록·잠금까지 지워요)
+function forgetDevice(){
+  try{localStorage.removeItem(CONF_KEY);localStorage.removeItem(CACHE_KEY);}catch(e){}
+  LOCK=null;saveLock();L.on=false;L.arm=false;renderLock();
+  S.setupUrl=CONF&&CONF.url||'';CONF=null;closeSheet();
+  S.status='setup';S.db=null;S.setupErr='';S.txs=[];S.accounts=[];S.fixed=[];render();
+}
+
 /* ---------- views ---------- */
 function header(){
   return `<header class="top">
@@ -422,7 +479,7 @@ function header(){
       <h1 class="num">${S.y}년 ${S.m}월</h1>${S.stale?'<span class="syncdot" role="status" aria-label="최신 기록 불러오는 중" title="최신 기록 불러오는 중"></span>':''}
       <button class="iconbtn" data-act="mnext" aria-label="다음 달">${I.next}</button>
     </div>
-    <button class="iconbtn" data-act="settings" aria-label="설정">${I.gear}</button>
+    ${LOCK?`<button class="iconbtn" data-act="lockNow" aria-label="지금 잠그기" title="지금 잠그기">${I.lock}</button>`:''}<button class="iconbtn" data-act="settings" aria-label="설정">${I.gear}</button>
   </header>`;
 }
 function statusBanner(){
@@ -801,7 +858,7 @@ function render(){
   else if(S.tab==='cards')body=viewCards();
   else body=viewAssets();
   const hideMonth=S.tab==='assets';
-  const hd=hideMonth?`<header class="top"><div class="monthnav"><h1>자산</h1></div><button class="iconbtn" data-act="settings" aria-label="설정">${I.gear}</button></header>`:header();
+  const hd=hideMonth?`<header class="top"><div class="monthnav"><h1>자산</h1></div>${LOCK?`<button class="iconbtn" data-act="lockNow" aria-label="지금 잠그기" title="지금 잠그기">${I.lock}</button>`:''}<button class="iconbtn" data-act="settings" aria-label="설정">${I.gear}</button></header>`:header();
   const st=window.scrollY;
   const ae=document.activeElement,focusId=ae&&ae.id&&app.contains(ae)?ae.id:null;
   const memos=[...new Set(S.txs.filter(x=>x.memo).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).map(x=>x.memo))].slice(0,40);
@@ -977,6 +1034,12 @@ function renderSheet(){
     <section class="card"><h2>지출 분류 · 고정비</h2><div class="setlist">${ec(fx)}</div><div class="addrow" style="margin-top:10px"><input class="input" id="s-fix" placeholder="새 고정비 분류"><button class="btn" data-act="addCat" data-g="fixed">추가</button></div></section>
     <section class="card"><h2>지출 분류 · 변동비</h2><div class="setlist">${ec(vr)}</div><div class="addrow" style="margin-top:10px"><input class="input" id="s-var" placeholder="새 변동비 분류"><button class="btn" data-act="addCat" data-g="var">추가</button></div></section>
     <section class="card"><h2>수입 분류</h2><div class="setlist">${setChips(c.incomeCats,'inc')}</div><div class="addrow" style="margin-top:10px"><input class="input" id="s-inc" placeholder="새 수입 분류"><button class="btn" data-act="addInc">추가</button></div></section>
+    ${LOCK?`<section class="card"><h2>이 기기 잠금</h2><p class="hint" style="margin-bottom:10px">켜져 있어요. 앱을 새로 열 때, 다른 창에 30초 넘게 있다가 돌아올 때, 아래 시간 동안 손대지 않을 때 PIN을 물어봐요. 위쪽 자물쇠 버튼으로 바로 잠글 수도 있어요.</p>
+      <div class="field"><label for="s-lockmin">손대지 않으면 잠그기</label><select class="input" id="s-lockmin">${[1,3,5,10,30].map(m=>`<option value="${m}" ${m===(LOCK.min||5)?'selected':''}>${m}분 뒤</option>`).join('')}</select></div>
+      <div class="row2" style="margin-top:8px"><button class="btn" data-act="lockNow">지금 잠그기</button><button class="btn danger ${F.arm==='lockOff'?'armed':''}" data-act="lockOff">${F.arm==='lockOff'?'한 번 더 누르면 꺼요':'잠금 끄기'}</button></div></section>`
+    :`<section class="card"><h2>이 기기 잠금</h2><p class="hint" style="margin-bottom:10px">노트북처럼 다른 사람도 쓰는 기기에서 켜 두세요. 이 기기에만 적용되고, 다른 기기(폰)는 그대로예요.</p>
+      <div class="row2"><input class="input" id="s-pin1" type="password" inputmode="numeric" autocomplete="new-password" maxlength="12" placeholder="새 PIN (숫자 4자리 이상)" aria-label="새 PIN"><input class="input" id="s-pin2" type="password" inputmode="numeric" autocomplete="new-password" maxlength="12" placeholder="한 번 더" aria-label="새 PIN 한 번 더"></div>
+      <button class="btn primary block" style="margin-top:8px" data-act="lockOn">잠금 켜기</button></section>`}
     <section class="card"><h2>구글 시트</h2><p class="hint" style="margin-bottom:10px">모든 내역은 구글 시트에 저장돼요. PC에서 시트를 열면 엑셀처럼 보이고, 파일 → 다운로드 → Microsoft Excel(.xlsx)로 PC에 저장할 수 있어요. 시트에서 직접 고친 내용은 새로고침하면 앱에 반영돼요.</p><div class="row2">${S.sheetUrl?`<a class="btn" style="text-align:center;text-decoration:none;color:inherit" href="${esc(S.sheetUrl)}" target="_blank" rel="noopener">시트 열기</a>`:'<span></span>'}<button class="btn" data-act="reload">새로고침</button></div><button class="btn danger block ${F.arm==='disconnect'?'armed':''}" style="margin-top:8px" data-act="disconnect">${F.arm==='disconnect'?'한 번 더 누르면 이 기기에서 연결을 끊어요':'이 기기에서 연결 끊기'}</button><p class="hint" style="margin-top:6px">연결을 끊어도 구글 시트의 기록은 그대로예요.</p></section>`;
   }
   $('#sheetRoot').innerHTML=`<div class="backdrop" data-act="close"></div><div class="sheet" role="dialog" aria-modal="true"><div class="in"><div class="grab"></div>${inner}</div></div>`;
@@ -1211,10 +1274,30 @@ document.addEventListener('click',async e=>{
       break;}
     case 'disconnect':{
       if(F.arm!=='disconnect'){F.arm='disconnect';renderSheet();return;}
-      try{localStorage.removeItem(CONF_KEY);localStorage.removeItem(CACHE_KEY);}catch(e){}
-      S.setupUrl=CONF&&CONF.url||'';CONF=null;closeSheet();
-      S.status='setup';S.db=null;S.setupErr='';S.txs=[];S.accounts=[];S.fixed=[];render();
+      forgetDevice();
       break;}
+    case 'lockOn':{
+      const a=($('#s-pin1')||{}).value||'',b=($('#s-pin2')||{}).value||'';
+      if(!/^\d{4,12}$/.test(a)){toast('PIN은 숫자 4~12자리로 해 주세요.');return;}
+      if(a!==b){toast('두 PIN이 서로 달라요.');return;}
+      const salt=[...crypto.getRandomValues(new Uint8Array(16))].map(x=>x.toString(16).padStart(2,'0')).join('');
+      LOCK={salt,hash:await pinHash(a,salt),min:5};saveLock();lastAct=Date.now();
+      renderSheet();render();toast('이 기기 잠금을 켰어요');break;}
+    case 'lockOff':
+      if(F.arm!=='lockOff'){F.arm='lockOff';renderSheet();return;}
+      LOCK=null;saveLock();F.arm='';renderSheet();render();toast('이 기기 잠금을 껐어요');break;
+    case 'lockNow':lockNow();break;
+    case 'unlock':{
+      if(L.busy||!LOCK)return;
+      if(L.until>Date.now()){L.err=`${Math.ceil((L.until-Date.now())/1000)}초 뒤에 다시 해 주세요.`;renderLock();return;}
+      const pin=($('#lk-pin')||{}).value||'';if(!pin)return;
+      L.busy=true;let ok=false;try{ok=(await pinHash(pin,LOCK.salt))===LOCK.hash;}finally{L.busy=false;}
+      if(ok){L.on=false;L.fails=0;L.err='';L.arm=false;lastAct=Date.now();renderLock();if(S.db&&Date.now()-lastLoad>60000)reload().then(autoRecord);}
+      else{L.fails++;if(L.fails>=5){L.fails=0;L.until=Date.now()+30000;L.err='5번 틀렸어요. 30초 뒤에 다시 해 주세요.';}else L.err='PIN이 맞지 않아요.';renderLock();}
+      break;}
+    case 'forgotPin':
+      if(!L.arm){L.arm=true;renderLock();return;}
+      forgetDevice();break;
     case 'setPayDay':{
       const m=S.cfg.methods.find(x=>x.n===el.dataset.n);if(!m)return;
       F={mode:'payDay',name:m.n,day:m.payDay||''};renderSheet();
@@ -1259,8 +1342,11 @@ document.addEventListener('click',async e=>{
     case 'reload':await reload();autoRecord();toast('구글 시트에서 다시 불러왔어요');break;
   }
 });
-document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(P){P=null;renderPicker();}else if(F)closeSheet();});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='lk-pin'){e.preventDefault();const b=document.querySelector('[data-act="unlock"]');if(b)b.click();}});
+document.addEventListener('change',e=>{if(e.target.id==='s-lockmin'&&LOCK){LOCK.min=Number(e.target.value)||5;saveLock();toast(`${LOCK.min}분 동안 손대지 않으면 잠가요`);}});
+document.addEventListener('keydown',e=>{if(e.key!=='Escape'||L.on)return;if(P){P=null;renderPicker();}else if(F)closeSheet();});
 
+if(LOCK&&CONF)lockNow();
 render();
 boot();
 })();
