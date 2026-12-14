@@ -515,7 +515,7 @@ function sankey(t){
     if(rs<=1e-6){i++;os=0;rs=s[i]?s[i].v:0;}
     if(rt<=1e-6){j++;ot=0;rt=g[j]?g[j].v:0;}
   }
-  const labelYs=a=>{let last=-1e9;return a.map(n=>{let y=Math.max(n.y+n.h/2,last+36);last=y;return y;});};
+  const labelYs=a=>{let last=-1e9;return a.map(n=>{let y=Math.max(n.y+n.h/2,last+36,16)/* 16: 맨 위 글씨 윗부분이 잘리지 않게 */;last=y;return y;});};
   const ly=labelYs(s),ry=labelYs(g);
   const VH=Math.max(H,Math.max(...ly,...ry)+22);
   const pct=v=>t.inc>0?` ${Math.round(v/t.inc*100)}%`:'';
