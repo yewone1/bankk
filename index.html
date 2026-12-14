@@ -76,7 +76,13 @@ header.top{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background
 .bar .row span:first-child{display:flex;align-items:center;gap:6px;min-width:0}
 .bar .track{height:8px;background:var(--sunk);border-radius:4px;margin-top:5px;overflow:hidden}
 .bar .fill{height:100%;border-radius:4px}
-.donut{display:block;width:190px;height:190px;margin:4px auto 14px}
+.donut{display:block;width:100%;max-width:400px;height:auto;margin:0 auto 10px;overflow:visible}
+.donut .lead{fill:none;stroke:var(--muted);stroke-width:1;opacity:.6}
+.donut .slab{font-size:13px}
+.donut .slab.r{text-anchor:start}
+.donut .slab.l{text-anchor:end}
+.donut .slab .sn{fill:var(--ink);font-weight:600}
+.donut .slab .sp{fill:var(--muted);font-family:var(--f-num)}
 .donut .arc{cursor:pointer}
 .donut text{text-anchor:middle;fill:var(--ink)}
 .donut .dlab{font-size:12px;fill:var(--muted)}
@@ -571,13 +577,23 @@ function whereCard(list,t){
   const segs=rows.slice(0,5).map(([c,v],i)=>({c,v,col:colOf(i)}));
   const etc=rows.slice(5);
   if(etc.length)segs.push({c:'',v:sum(etc,r=>r[1]),col:'var(--c-left)',etc:etc.length});
-  // 도넛: 조각 사이 2px 틈, 가운데에 합계. 조각이나 아래 줄을 누르면 그 분류 페이지로
-  const R=72,SW=26,C=2*Math.PI*R,gap=segs.length>1?2:0;
+  // 도넛: 조각 사이 2px 틈, 가운데에 합계, 조각마다 바깥에 "이름 비율" 라벨(선으로 연결).
+  // 조각이나 라벨, 아래 줄을 누르면 그 분류 페이지로
+  const W=340,H=230,cx=170,cy=115,R=62,SW=22,C=2*Math.PI*R,gap=segs.length>1?2:0,ro=R+SW/2;
   let at=0;
-  const arcs=segs.map(s=>{const L=s.v/tot*C,len=Math.max(L-gap,0.8),off=-(at+gap/2);at+=L;
-    const tip=s.etc?`기타 ${s.etc}개 분류 ${pc(s.v)} · ${won(s.v)}원`:`${esc(s.c)} ${pc(s.v)} · ${won(s.v)}원`;
-    return `<circle cx="100" cy="100" r="${R}" fill="none" stroke="${s.col}" stroke-width="${SW}" stroke-dasharray="${len} ${C}" stroke-dashoffset="${off}"${s.etc?'':` data-act="catGo" data-cat="${esc(s.c)}" class="arc"`}><title>${tip}</title></circle>`;}).join('');
-  const donut=`<svg class="donut" viewBox="0 0 200 200" role="img" aria-label="지출 비율: ${segs.map(s=>`${esc(s.c||'기타')} ${pc(s.v)}`).join(', ')}"><g transform="rotate(-90 100 100)"><circle cx="100" cy="100" r="${R}" fill="none" stroke="var(--sunk)" stroke-width="${SW}"/>${arcs}</g><text x="100" y="92" class="dlab">지출</text><text x="100" y="116" class="dval">${won(tot)}</text></svg>`;
+  segs.forEach(s=>{const L=s.v/tot*C;s.len=Math.max(L-gap,0.8);s.off=-(at+gap/2);const th=(at+L/2)/C*2*Math.PI;at+=L;
+    s.ex=cx+ro*Math.sin(th);s.ey=cy-ro*Math.cos(th);s.right=Math.sin(th)>=-1e-6;
+    s.ly=cy-(ro+14)*Math.cos(th);s.lx=cx+(ro+14)*Math.sin(th);s.name=s.etc?'기타':esc(s.c);});
+  // 같은 쪽 라벨끼리 겹치지 않게 위아래로 밀기
+  [true,false].forEach(side=>{const a=segs.filter(s=>s.right===side).sort((p,q)=>p.ly-q.ly);
+    for(let i=0;i<a.length;i++)a[i].ly=Math.max(a[i].ly,i?a[i-1].ly+17:12);
+    for(let i=a.length-1;i>=0;i--)a[i].ly=Math.min(a[i].ly,i<a.length-1?a[i+1].ly-17:H-8);});
+  const tx=s=>s.right?cx+ro+22:cx-ro-22;
+  const act=s=>s.etc?'':` data-act="catGo" data-cat="${esc(s.c)}"`;
+  const arcs=segs.map(s=>{const tip=s.etc?`기타 ${s.etc}개 분류 ${pc(s.v)} · ${won(s.v)}원`:`${esc(s.c)} ${pc(s.v)} · ${won(s.v)}원`;
+    return `<circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="${s.col}" stroke-width="${SW}" stroke-dasharray="${s.len} ${C}" stroke-dashoffset="${s.off}"${act(s)}${s.etc?'':' class="arc"'}><title>${tip}</title></circle>`;}).join('');
+  const labs=segs.map(s=>`<polyline points="${s.ex},${s.ey} ${s.lx},${s.ly} ${tx(s)+(s.right?-4:4)},${s.ly}" class="lead"/><text x="${tx(s)}" y="${s.ly+4}" class="slab ${s.right?'r':'l'}${s.etc?'':' arc'}"${act(s)}><tspan class="sn">${s.name}</tspan> <tspan class="sp">${pc(s.v)}</tspan></text>`).join('');
+  const donut=`<svg class="donut" viewBox="0 0 ${W} ${H}" role="img" aria-label="지출 비율: ${segs.map(s=>`${s.name} ${pc(s.v)}`).join(', ')}"><g transform="rotate(-90 ${cx} ${cy})"><circle cx="${cx}" cy="${cy}" r="${R}" fill="none" stroke="var(--sunk)" stroke-width="${SW}"/>${arcs}</g>${labs}<text x="${cx}" y="${cy-6}" class="dlab">지출</text><text x="${cx}" y="${cy+16}" class="dval">${won(tot)}</text></svg>`;
   const lines=rows.map(([c,v],i)=>`<div class="cline"><button class="barbtn" data-act="catGo" data-cat="${esc(c)}"><span class="nm"><i class="dot" style="background:${colOf(i)}"></i>${esc(c)}</span><span class="pc num">${pc(v)}</span><span class="num amt">${won(v)}</span><span class="chev">${I.next}</span></button></div>`).join('');
   return `<section class="card"><h2>어디에 썼나</h2>${donut}<div class="clines">${lines}</div></section>`;
 }
