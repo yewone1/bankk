@@ -111,9 +111,9 @@ header.top{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background
 .catlist .item{padding:10px 0}
 .catlist .item .badge{width:34px;height:34px;border-radius:10px;font-size:11px}
 .catlist .item .amt{font-size:15px}
-:root{--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac}
-@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b}}
-:root[data-theme="dark"]{--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b}
+:root{--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac;--s6:#008a17;--s7:#6a4ce2}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef}}
+:root[data-theme="dark"]{--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef}
 
 .yt{width:100%;border-collapse:collapse;font-size:13px}
 .yt th{font-weight:500;color:var(--muted);text-align:right;padding:4px 2px;font-size:12px}
@@ -565,17 +565,20 @@ function sankey(t){
   return `<svg class="flowsvg" viewBox="0 -6 ${W} ${VH+12}" role="img" aria-label="이번 달 돈의 흐름">${paths}${nodes}</svg>`;
 }
 
-// 어디에 썼나: 위에 도넛(큰 5개 분류 + 기타), 아래에 분류별 비율·금액. 분류를 누르면 그 분류 내역이 펼쳐져요.
+// 어디에 썼나: 위에 도넛(큰 7개 분류 + 기타), 아래에 분류별 비율·금액. 목록 줄을 누르면 그 분류 페이지로.
 function whereCard(list,t){
   const ex=list.filter(x=>x.type==='expense'),by={};
   ex.forEach(x=>{by[x.cat]=(by[x.cat]||0)+x.amount;});
   const rows=Object.entries(by).sort((a,b)=>b[1]-a[1]);
   if(!rows.length)return '';
   const tot=sum(rows,r=>r[1])||1;
-  const colOf=i=>i<5?`var(--s${i+1})`:'var(--c-left)';
+  // 큰 7개까지 각자 색, 나머지는 회색 "기타". 도넛은 끝과 처음이 붙어서, 색 수가 7개일 때만
+  // 6·7번 색을 바꿔야 맨 끝 조각과 첫 조각(파랑)이 헷갈리지 않아요(색약 기준까지 검사함).
+  const TOP=7,nCol=Math.min(rows.length,TOP),ORD=nCol===7?[1,2,3,4,5,7,6]:[1,2,3,4,5,6];
+  const colOf=i=>i<TOP?`var(--s${ORD[i]})`:'var(--c-left)';
   const pc=v=>{const p=v/tot*100;return p<1?'1% 미만':Math.round(p)+'%';};
-  const segs=rows.slice(0,5).map(([c,v],i)=>({c,v,col:colOf(i)}));
-  const etc=rows.slice(5);
+  const segs=rows.slice(0,TOP).map(([c,v],i)=>({c,v,col:colOf(i)}));
+  const etc=rows.slice(TOP);
   if(etc.length)segs.push({c:'',v:sum(etc,r=>r[1]),col:'var(--c-left)',etc:etc.length});
   // 도넛: 조각 사이 2px 틈, 가운데에 합계, 조각마다 바깥에 "이름 비율" 라벨(선으로 연결).
   // 조각이나 라벨을 누르면 그 조각이 두꺼워지고 나머지는 흐려지며, 가운데에 이름·금액·비율이 나와요(다시 누르면 원래대로).
