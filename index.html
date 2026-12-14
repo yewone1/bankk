@@ -76,6 +76,20 @@ header.top{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background
 .bar .row span:first-child{display:flex;align-items:center;gap:6px;min-width:0}
 .bar .track{height:8px;background:var(--sunk);border-radius:4px;margin-top:5px;overflow:hidden}
 .bar .fill{height:100%;border-radius:4px}
+.barbtn{display:block;width:100%;border:0;background:transparent;padding:0;text-align:left;color:inherit;font:inherit;cursor:pointer}
+.bar .row .hint{font-size:12px;margin-left:2px}
+.bar .row .r{display:flex;align-items:center;gap:6px;flex:none}
+.bar .row .pc{font-size:12px;color:var(--muted);min-width:34px;text-align:right}
+.bar .chev svg{width:16px;height:16px}
+.catlist{margin:8px 0 4px;border-top:1px solid var(--line)}
+.catlist .item{padding:10px 0}
+.catlist .item .badge{width:34px;height:34px;border-radius:10px;font-size:11px}
+.catlist .item .amt{font-size:15px}
+.sharebar{display:flex;gap:2px;height:16px;margin:0 0 16px;border-radius:4px;overflow:hidden}
+.sharebar .seg{display:block;min-width:3px;height:100%;border:0;padding:0;cursor:pointer}
+:root{--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#ee7fac}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b}}
+:root[data-theme="dark"]{--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b}
 
 .yt{width:100%;border-collapse:collapse;font-size:13px}
 .yt th{font-weight:500;color:var(--muted);text-align:right;padding:4px 2px;font-size:12px}
@@ -280,7 +294,7 @@ const now=new Date();
 let lastM='';try{lastM=localStorage.getItem('lastMethod')||'';}catch(e){}
 let fixedOpen0=false;try{fixedOpen0=localStorage.getItem('fixedOpen')==='1';}catch(e){}
 function rememberMethod(m){try{localStorage.setItem('lastMethod',m||'');}catch(e){}}
-const S={fixedOpen:fixedOpen0,stale:false,db:null,dl:null,status:'loading',y:now.getFullYear(),m:now.getMonth()+1,tab:'list',
+const S={fixedOpen:fixedOpen0,catOpen:'',stale:false,db:null,dl:null,status:'loading',y:now.getFullYear(),m:now.getMonth()+1,tab:'list',
   txs:[],savings:[],accounts:[],fixed:[],cfg:DEF,filter:'expense',open:{},subY:null,unsubY:null,loaded:false,
   fixedLoaded:false,accLoaded:false,qa:{type:'expense',amount:'',cat:'',accountId:'',method:lastM,memo:'',date:''},sheetUrl:'',qaMore:false};
 let F=null; // sheet form state
@@ -527,6 +541,29 @@ function sankey(t){
   return `<svg class="flowsvg" viewBox="0 -6 ${W} ${VH+12}" role="img" aria-label="이번 달 돈의 흐름">${paths}${nodes}</svg>`;
 }
 
+// 어디에 썼나: 위에 한 줄 비율 막대(큰 5개 분류 + 기타), 아래에 분류별 막대. 분류를 누르면 그 분류 내역이 펼쳐져요.
+function whereCard(list,t){
+  const ex=list.filter(x=>x.type==='expense'),by={},cnt={};
+  ex.forEach(x=>{by[x.cat]=(by[x.cat]||0)+x.amount;cnt[x.cat]=(cnt[x.cat]||0)+1;});
+  const rows=Object.entries(by).sort((a,b)=>b[1]-a[1]);
+  if(!rows.length)return '';
+  const tot=sum(rows,r=>r[1])||1,mx=rows[0][1];
+  const colOf=i=>i<5?`var(--s${i+1})`:'var(--c-left)';
+  const pc=v=>{const p=v/tot*100;return p<1?'1% 미만':Math.round(p)+'%';};
+  const segs=rows.slice(0,5).map(([c,v],i)=>({c,v,col:colOf(i)}));
+  const etc=rows.slice(5);
+  if(etc.length)segs.push({c:'',v:sum(etc,r=>r[1]),col:'var(--c-left)',etc:etc.length});
+  const stack=`<div class="sharebar" role="group" aria-label="지출 비율: ${segs.map(s=>`${esc(s.c||'기타')} ${pc(s.v)}`).join(', ')}">${segs.map(s=>s.etc
+    ?`<span class="seg" style="flex:${s.v};background:${s.col}" title="기타 ${s.etc}개 분류 ${pc(s.v)} · ${won(s.v)}원"></span>`
+    :`<button class="seg" data-act="catOpen" data-cat="${esc(s.c)}" style="flex:${s.v};background:${s.col}" title="${esc(s.c)} ${pc(s.v)} · ${won(s.v)}원" aria-label="${esc(s.c)} ${pc(s.v)}"></button>`).join('')}</div>`;
+  const bars=rows.map(([c,v],i)=>{
+    const open=S.catOpen===c,col=colOf(i);
+    const txs=open?ex.filter(x=>x.cat===c).sort((a,b)=>(b.date||'').localeCompare(a.date||'')):[];
+    const detail=open?`<div class="catlist">${txs.map(x=>{const d=x.date||'';return itemRow(x).replace(/<div class="t2">[^<]*<\/div>/,`<div class="t2"><span class="num">${Number(d.slice(5,7))}/${Number(d.slice(8,10))}</span>${x.method?' · '+esc(x.method):''}</div>`);}).join('')}</div>`:'';
+    return `<div class="bar${open?' open':''}"><button class="barbtn" data-act="catOpen" data-cat="${esc(c)}" aria-expanded="${open}"><div class="row"><span><i class="dot" style="background:${col}"></i>${esc(c)}<span class="hint">${cnt[c]}건</span></span><span class="r"><span class="num">${won(v)}</span><span class="pc num">${pc(v)}</span><span class="chev ${open?'open':''}">${I.next}</span></span></div><div class="track"><div class="fill" style="width:${Math.max(2,v/mx*100)}%;background:${col}"></div></div></button>${detail}</div>`;
+  }).join('');
+  return `<section class="card"><h2>어디에 썼나 <span class="sub">· 지출 ${won(t.exp)}원</span></h2>${stack}<div class="bars">${bars}</div><p class="hint" style="margin:12px 0 0">분류를 누르면 그 분류에 쓴 내역이 나와요.</p></section>`;
+}
 function viewFlow(){
   const list=monthTx(),t=totals(list);
   let h=`<div class="summary">
@@ -537,17 +574,12 @@ function viewFlow(){
   </div>`;
   if(!list.length){h+=emptyMonth();}
   else{
+    h+=whereCard(list,t);
     const sk=sankey(t);
     let note='';
     if(t.inc>0){const r=Math.round(t.sav/t.inc*100);note=`수입의 <b>${r}%</b>를 저축·투자로 보냈어요.`;}
     if(t.left<0)note+=` 쓴 돈이 수입보다 <b class="neg">${won(-t.left)}원</b> 많아요.`;
     h+=`<section class="card"><h2>돈의 흐름</h2>${sk||'<p class="hint">수입이나 지출이 생기면 흐름이 그려져요.</p>'}${note?`<p class="flownote">${note}</p>`:''}</section>`;
-    const by={};list.filter(x=>x.type==='expense').forEach(x=>{by[x.cat]=(by[x.cat]||0)+x.amount;});
-    const rows=Object.entries(by).sort((a,b)=>b[1]-a[1]);
-    if(rows.length){
-      const mx=rows[0][1];
-      h+=`<section class="card"><h2>어디에 썼나 <span class="sub">· 지출 ${won(t.exp)}원</span></h2><div class="bars">${rows.map(([c,v])=>{const col=groupOf(c)==='fixed'?'var(--c-fix)':'var(--c-var)';return `<div class="bar"><div class="row"><span><i class="dot" style="background:${col}"></i>${esc(c)}</span><span class="num">${won(v)}</span></div><div class="track"><div class="fill" style="width:${Math.max(2,v/mx*100)}%;background:${col}"></div></div></div>`;}).join('')}</div></section>`;
-    }
   }
   // maturities
   const mats=S.accounts.filter(a=>!a.closed&&a.maturity).sort((a,b)=>a.maturity<b.maturity?-1:1);
@@ -1185,6 +1217,8 @@ document.addEventListener('click',async e=>{
       const id=F.id;closeSheet();
       del('fixed',id);toast('지웠어요');
       break;}
+    case 'catOpen':
+      S.catOpen=S.catOpen===el.dataset.cat?'':el.dataset.cat;render();break;
     case 'toggleFixed':
       S.fixedOpen=!S.fixedOpen;try{localStorage.setItem('fixedOpen',S.fixedOpen?'1':'0');}catch(e){}
       render();break;
